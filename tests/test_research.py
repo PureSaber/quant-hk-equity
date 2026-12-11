@@ -1,6 +1,8 @@
 import copy
 import json
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -15,6 +17,50 @@ from quant_hk_equity.research import (
     simulate,
     validate_config,
 )
+
+
+def test_base_revision_allows_notes_and_source_edits(tmp_path, monkeypatch):
+    from quant_hk_equity import research
+
+    module = tmp_path / "src" / "quant_hk_equity" / "research.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("VALUE = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    monkeypatch.setattr(research, "__file__", str(module))
+    revision = research.code_revision()
+    (tmp_path / "notes.md").write_text("notes\n", encoding="utf-8")
+    assert research.code_revision() == revision
+    module.write_text("VALUE = 2\n", encoding="utf-8")
+    assert research.code_revision() == revision
+
+
+def test_installed_base_revision_uses_package_metadata(tmp_path, monkeypatch):
+    from quant_hk_equity import research
+
+    monkeypatch.setattr(research, "__file__", str(tmp_path / "src" / "package" / "research.py"))
+    monkeypatch.setattr(
+        research.importlib.metadata,
+        "distribution",
+        lambda _: SimpleNamespace(
+            read_text=lambda _: json.dumps({"vcs_info": {"commit_id": "a" * 40}})
+        ),
+    )
+    assert research.code_revision() == "a" * 40
 
 
 @pytest.fixture
@@ -401,16 +447,21 @@ def test_missing_and_nontrading_sessions_are_not_filled(case):
         prepare(changed, calendar, config)
 
 
-def test_study_is_reproducible_auditable_and_immutable(tmp_path, case, monkeypatch):
+def test_study_is_reproducible_auditable_and_immutable(tmp_path, case):
     from quant_lab.contracts_v2 import load_and_validate_run_v2
 
-    monkeypatch.setattr("quant_hk_equity.research.clean_git_commit", lambda root: "a" * 40)
     config, _, _ = case
     root = snapshot(tmp_path, case)
     config_file = tmp_path / "config.json"
     config_file.write_text(json.dumps(config))
     results = [run_study(root, config_file, tmp_path / label) for label in ("one", "two")]
     published = load_and_validate_run_v2(tmp_path / "one/holdout")
+    assert len(published.code_version) == 40
+    source_record = json.loads((tmp_path / "one/study.json").read_text(encoding="utf-8"))
+    published_config = json.loads(
+        (tmp_path / "one/holdout/standard/v2/config.json").read_text(encoding="utf-8")
+    )
+    assert published_config["source_hashes"] == source_record["source_hashes"]
     assert published.tags["rankable"] == "false"
     assert published.base_currency == "HKD"
     exported = json.loads(

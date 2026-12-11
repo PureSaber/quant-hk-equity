@@ -25,7 +25,7 @@ from quant_execution.hong_kong import HKDailyExecution, HKFeeSchedule
 from quant_execution.schemas import execution_payload
 from quant_factors import compute_factors
 from quant_lab.contracts import write_standard_run
-from quant_lab.research_v2 import clean_git_commit, write_exploratory_run_v2
+from quant_lab.research_v2 import write_exploratory_run_v2
 
 CANDIDATES = {"momentum_20d", "low_volatility_20d"}
 LIMITATIONS = [
@@ -509,10 +509,7 @@ def simulate(prepared, calendar, config, *, strategy, start, end, cost_multiplie
     )
 
 
-def _publish_hk_v2(run_dir, frames, summary, config, snapshot_sha256) -> None:
-    commit = clean_git_commit(Path(__file__).resolve().parents[2])
-    if commit is None:
-        return
+def _publish_hk_v2(run_dir, frames, summary, config, snapshot_sha256, identity) -> None:
     returns = frames["returns"]
     positions = frames["positions"].copy()
     positions["instrument_id"] = positions["symbol"]
@@ -524,7 +521,7 @@ def _publish_hk_v2(run_dir, frames, summary, config, snapshot_sha256) -> None:
         run_id=run_dir.name,
         strategy_id=str(returns.strategy.iloc[0]),
         currency="HKD",
-        code_version=commit,
+        code_version=identity["code_revision"],
         dataset_snapshots={"hk": snapshot_sha256},
         nav=returns.rename(columns={"date": "date"})[["date", "nav", "gross_return", "net_return"]],
         positions=positions[["date", "instrument_id", "quantity", "mark_price"]],
@@ -553,6 +550,7 @@ def _publish_hk_v2(run_dir, frames, summary, config, snapshot_sha256) -> None:
             ],
         },
         config={
+            "source_hashes": identity["source_hashes"],
             "universe_scope": config.get("universe_scope", "current_watchlist"),
             "study_config": config,
         },
@@ -560,17 +558,12 @@ def _publish_hk_v2(run_dir, frames, summary, config, snapshot_sha256) -> None:
 
 
 def code_revision() -> str:
+    """Return the base Git revision; study.json records actual source hashes."""
     root = Path(__file__).resolve().parents[2]
     if not (root / ".git").exists():
-        return "source-without-git-metadata"
-    result = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False
-    )
-    status = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=False
-    )
-    commit = result.stdout.strip() if result.returncode == 0 else "uncommitted"
-    return commit + ("-dirty" if status.stdout.strip() else "")
+        direct = importlib.metadata.distribution("quant-hk-equity").read_text("direct_url.json")
+        return json.loads(direct or "{}")["vcs_info"]["commit_id"]
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
 
 
 def run_study(snapshot: Path, config_path: Path, output: Path) -> dict:
@@ -589,7 +582,10 @@ def run_study(snapshot: Path, config_path: Path, output: Path) -> dict:
         "limitations": limitations(config),
         "selection": "maximum training Sharpe; alphabetical tie break",
         "created_at": pd.Timestamp.now(tz=UTC).isoformat(),
-        "source_hashes": {p.name: sha256(p) for p in sorted(Path(__file__).parent.glob("*.py"))},
+        "source_hashes": {
+            p.relative_to(Path(__file__).parent).as_posix(): sha256(p)
+            for p in sorted(Path(__file__).parent.rglob("*.py"))
+        },
         "versions": {
             p: importlib.metadata.version(p)
             for p in (
@@ -708,7 +704,7 @@ def run_study(snapshot: Path, config_path: Path, output: Path) -> dict:
                     "cost_unit": "currency",
                 },
             )
-            _publish_hk_v2(run_dir, frames, summary, config, frozen["snapshot_sha256"])
+            _publish_hk_v2(run_dir, frames, summary, config, frozen["snapshot_sha256"], frozen)
             (run_dir / "ledger.json").write_text(json.dumps(journal, indent=2), encoding="utf-8")
             signals.to_csv(run_dir / "signals.csv", index=False)
         render_report(output, result, holdout[0]["returns"], benchmark[0]["returns"])
