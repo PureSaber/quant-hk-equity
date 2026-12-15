@@ -1,5 +1,17 @@
 # quant-hk-equity
 
+## 第一次运行和复用快照
+
+安装后如只检查离线逻辑，运行 `python -m pytest -q tests/test_research.py`（需安装开发测试依赖）。有现成行情时，跳过下方 fetch，从 preflight 开始。看到 software_preflight 为 pass 后，再用新的输出目录运行 run，并核对 report.html 和留出期净值。
+
+**Quant Studio**　为 quant-hk-equity 选择安装了 quant-hk 命令的独立环境。hk-equity-daily 模板读取 QUANT_HK_SNAPSHOT 指向的目录，目录内需有 manifest.json。模板处理日频基线，独立分红场景另按下文安装。
+
+|研究问题|输入要求|
+|---|---|
+|核对日线行情|按[快照契约](docs/DATA_CONTRACT.md)核查五位代码、币种、交易日和单位|
+|v2 研究配置|financial 下显式给出 calendars、settlement_calendar_id、status、lifecycle、actions，无公司行动也提供空列表|
+|复核分红到账|另备含时点和权益依据的场景文件，并使用 stack.dividend-scenario.lock|
+
 香港证券市场日频研究仓：显式港股数据源、滞后一日信号、整手交易、双边费用、现金交收约束、训练/留出期划分和可核验账本。
 
 本地笔记和未提交源码修改不会阻止研究或标准结果导出。记录中的Git提交号表示基础版本；实际Python源码哈希保存在`study.json`和标准结果配置的`source_hashes`中。
@@ -21,7 +33,7 @@ quant-hk preflight --config configs/baseline.json --snapshot data/hk-snapshot
 quant-hk run --config configs/baseline.json --snapshot data/hk-snapshot --output outputs/baseline
 ```
 
-快照和结果目录必须不存在。重新研究使用新目录；重复使用原目录会失败，防止覆盖证据。供应商失败会留下失败清单，不能自动改源或填充价格。原始供应商返回、标准行情、日历和哈希保存在本地`data/`，不发布到GitHub。
+fetch 的目标快照目录和 run 的结果目录必须不存在。preflight 与 run 读取已有快照，重复研究只需更换结果目录。供应商失败会留下失败清单，不能自动改源或填充价格。原始供应商返回、标准行情、日历和哈希保存在本地`data/`，不发布到GitHub。
 
 ### 软件分红场景
 
