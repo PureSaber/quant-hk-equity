@@ -66,7 +66,7 @@ quant-hk dividend-scenario \
 |quant-factors|复用20日动量和波动率|
 |quant-execution.hong_kong|FixedPoint成交和费用、ExactAccountLedger平衡账本、整手与现金约束|
 |quant-hk-equity|观察名单、因果信号、候选研究、留出期比较与HTML报告|
-|quant-lab|保留standard/v1研究产物；在干净Git检出下另导出standard/v2的research适配视图，供统一校验与索引，保持不可投资、不可排名|
+|quant-lab|各子运行保留 `standard/v1`，同时导出 `standard/v2` 研究视图供校验与索引|
 
 - 候选固定为20日动量、20日低波动；5个交易日调仓一次，上一交易日信号在次日开盘参考价执行。
 - 训练期只按Sharpe选择候选，并先写入`selection.json`；留出期独立从现金开始，不用于调参。另有同池等权基准和双倍成本情景。
@@ -78,9 +78,17 @@ quant-hk dividend-scenario \
 
 ## 标准产物消费
 
-干净源码检出生成的各研究子运行可通过`quant-lab validate --run-dir <子运行目录>`核验，再扫描到统一实验索引。`standard/v2`的`profile=research`包含净值、持仓、账户快照与暴露适配视图，明确标记`investable=false`、`rankable=false`，不等同于完整执行账本认证。源检出不干净或Git身份不可用时，不声称干净提交的v2身份，原研究报告继续保留。
+在港股仓根目录运行以下命令，核验留出期结果并将它加入实验索引。
 
-Report Hub从索引定位产物后重新核对标准清单与哈希；损坏的v2不能降级采用v1。原始港股成交、交收和现金证据仍以应用自己的账本与报告为准。此接入不改变M8发行覆盖或市场数据GA状态。
+```sh
+quant-lab validate --run-dir outputs/baseline/holdout
+quant-lab scan --root outputs/baseline/holdout
+quant-lab list
+```
+
+本仓 `stack.lock` 固定的 quant-lab 按子目录扫描。比较其他账户时，将 `holdout` 换成 `benchmark`、`double-cost` 或对应的训练目录。使用支持跳过汇总页的新版扫描器时，可直接运行 `quant-lab scan --root outputs/baseline`，再核对两组训练结果、留出期、基准和双倍成本共五条记录。
+
+`standard/v2` 的 `profile=research` 包含净值、持仓、账户快照与暴露，标记为 `investable=false`、`rankable=false`。Report Hub 从索引定位产物后复核标准清单与哈希。逐笔成交、交收与现金明细见各子运行的原始账本。
 
 v2保留全部原始绩效，并通过`backtest_stats`提供累计收益、252期年化收益、零无风险利率Sharpe和回撤；`measurement_basis`保留实际区间、HKD、来源及价格/公司行动收益口径。训练、留出、基准与双倍成本各自发布，不能跨区间直接排名。原配置随`study_config`保存，不重新计算或替换原研究结果。
 
